@@ -1,0 +1,6 @@
+[tagpr]
+	vPrefix = true
+	releaseBranch = master
+	versionFile = -
+	changelog = true
+	release = draft
