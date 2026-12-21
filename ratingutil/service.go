@@ -1,25 +1,25 @@
 package ratingutil
 
 import (
+	"errors"
 	"time"
 
 	"github.com/mashiike/rating"
-	"github.com/pkg/errors"
 )
 
-//Service is usecase
+// Service is usecase
 type Service struct {
 	*Config
 }
 
-//New creates a service class for this package.
+// New creates a service class for this package.
 func New(config *Config) *Service {
 	return &Service{
 		Config: config,
 	}
 }
 
-//NewPlayer is constractor of *Player
+// NewPlayer is constractor of *Player
 func (s *Service) NewPlayer(name string, fixed rating.Rating, fixedAt time.Time) *Player {
 	return &Player{
 		name:      name,
@@ -28,7 +28,7 @@ func (s *Service) NewPlayer(name string, fixed rating.Rating, fixedAt time.Time)
 	}
 }
 
-//NewDefaultPlayer is factory of default player
+// NewDefaultPlayer is factory of default player
 func (s *Service) NewDefaultPlayer(name string) *Player {
 	return s.NewPlayer(
 		name,
@@ -37,10 +37,10 @@ func (s *Service) NewDefaultPlayer(name string) *Player {
 	)
 }
 
-//Players is an array of players
+// Players is an array of players
 type Players []*Player
 
-//NewTeam is constractor of *Team
+// NewTeam is constractor of *Team
 func (s *Service) NewTeam(name string, members Players) *Team {
 	return &Team{
 		name:    name,
@@ -48,13 +48,19 @@ func (s *Service) NewTeam(name string, members Players) *Team {
 	}
 }
 
-//NewMatch creates a new Match model from a given Team / Player
+// NewMatch creates a new Match model from a given Team / Player
 func (s *Service) NewMatch(elements ...Element) (*Match, error) {
 	if len(elements) < 2 {
 		return nil, errors.New("two or more elements are required for the match")
 	}
 	scores := make(map[Element]float64, len(elements))
 	for _, element := range elements {
+		if element == nil {
+			return nil, errors.New("ratingutil: nil element")
+		}
+		if _, exists := scores[element]; exists {
+			return nil, errors.New("ratingutil: duplicate element")
+		}
 		scores[element] = 0.0
 	}
 	return &Match{
@@ -63,12 +69,12 @@ func (s *Service) NewMatch(elements ...Element) (*Match, error) {
 	}, nil
 }
 
-//ApplyWithTime is a function for apply Match for Team/Player outcome.
+// ApplyWithTime is a function for apply Match for Team/Player outcome.
 func (s *Service) ApplyWithTime(match *Match, outcomeAt time.Time) error {
 	return match.Apply(outcomeAt, s.Config)
 }
 
-//Apply is a function for apply Match for Team/Player outcome.
+// Apply is a function for apply Match for Team/Player outcome.
 func (s *Service) Apply(match *Match) error {
 	return s.ApplyWithTime(match, s.Config.Now())
 }

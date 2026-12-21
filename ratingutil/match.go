@@ -1,41 +1,45 @@
 package ratingutil
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
 	"github.com/mashiike/rating"
-	"github.com/pkg/errors"
 )
 
-//ApplyStrategy is an alias for a function.
-//This function shows how to reflect in a multiplayer game when reflecting the result of Match in Rating.
+// ApplyStrategy is an alias for a function.
+// This function shows how to reflect in a multiplayer game when reflecting the result of Match in Rating.
 type ApplyStrategy func(map[Element]rating.Rating, map[Element]float64) error
 
-//Match is a model that represents multiple Team / Player battles
+// Match is a model that represents multiple Team / Player battles
 type Match struct {
 	scores        map[Element]float64
 	applyStrategy ApplyStrategy
 }
 
-//Add function adds a Score.
+// Add function adds a Score.
 func (m *Match) Add(element Element, score float64) error {
 	if _, ok := m.scores[element]; !ok {
 		return errors.New("this element not join match")
+	}
+	if math.IsNaN(score) || math.IsInf(score, 0) || math.IsInf(m.scores[element]+score, 0) {
+		return errors.New("ratingutil: score must be finite")
 	}
 	m.scores[element] += score
 	return nil
 }
 
-//Reset returns to the zero score
+// Reset returns to the zero score
 func (m *Match) Reset() {
 	for element := range m.scores {
 		m.scores[element] = 0.0
 	}
 }
 
-//Scores return copy internal scores
+// Scores return copy internal scores
 func (m *Match) Scores() map[Element]float64 {
 	ret := make(map[Element]float64, len(m.scores))
 	for elem, score := range m.scores {
@@ -44,7 +48,7 @@ func (m *Match) Scores() map[Element]float64 {
 	return ret
 }
 
-//Ratings return match joined Team/Players current Rating
+// Ratings return match joined Team/Players current Rating
 func (m *Match) Ratings() map[Element]rating.Rating {
 	ratings := make(map[Element]rating.Rating, len(m.scores))
 	for target := range m.scores {
@@ -53,21 +57,28 @@ func (m *Match) Ratings() map[Element]rating.Rating {
 	return ratings
 }
 
-//Apply function determines the current score and reflects it on Team / Player's Rating.
+// Apply function determines the current score and reflects it on Team / Player's Rating.
 func (m *Match) Apply(scoresAt time.Time, config *Config) error {
 	scores := make(map[Element]float64, len(m.scores))
 	for target, score := range m.scores {
 		if err := target.Prepare(scoresAt, config); err != nil {
-			return errors.Wrapf(err, "failed prepare %v", target.Name())
+			return fmt.Errorf("failed prepare %v: %w", target.Name(), err)
 		}
 		scores[target] = score
 	}
 	ratings := m.Ratings()
+	for target := range ratings {
+		if element, ok := target.(interface{ fixedRating() rating.Rating }); ok {
+			ratings[target] = element.fixedRating()
+		}
+	}
+	// A custom strategy can partially apply a match before returning an error;
+	// do not retain scores for an accidental replay.
 	m.Reset()
 	return m.applyStrategy(ratings, scores)
 }
 
-//WinProbs returns the probability that each Team / Player will be first
+// WinProbs returns the probability that each Team / Player will be first
 func (m *Match) WinProbs() map[Element]float64 {
 	probs := make(map[Element]float64, len(m.scores))
 	ratings := m.Ratings()
@@ -97,7 +108,7 @@ func (m *Match) String() string {
 	return str + "]"
 }
 
-//AsRoundrobin considers Multiplayer Matches to be a round-trip tournament ApplyStrategy
+// AsRoundrobin considers Multiplayer Matches to be a round-trip tournament ApplyStrategy
 func AsRoundrobin(ratings map[Element]rating.Rating, scores map[Element]float64) error {
 	for target, score1 := range scores {
 		for opponent, score2 := range scores {
@@ -113,7 +124,7 @@ func AsRoundrobin(ratings map[Element]rating.Rating, scores map[Element]float64)
 				score = rating.ScoreDraw
 			}
 			if err := target.ApplyMatch(ratings[opponent], score); err != nil {
-				return errors.Wrapf(err, "failed apply %v vs %v", target.Name(), opponent.Name())
+				return fmt.Errorf("failed apply %v vs %v: %w", target.Name(), opponent.Name(), err)
 			}
 		}
 	}
