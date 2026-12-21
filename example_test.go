@@ -24,10 +24,10 @@ func ExampleRating() {
 	fmt.Printf("deviation : %f\n", updated.Deviation())
 	fmt.Printf("volatility: %f\n", updated.Volatility())
 	//Output:
-	//1464.0 (1161.0-1767.1 v=0.059996)
+	//1464.0 (1161.0-1767.1 v=0.059995)
 	//strength  : 1464.050000
 	//deviation : 151.510000
-	//volatility: 0.059996
+	//volatility: 0.059995
 }
 
 func ExampleEstimated_Rating() {
@@ -68,5 +68,5 @@ func ExampleEstimated_Rating() {
 	//strength  diff : -28.340000
 	//deviation diff : -6.820000
 	//---
-	//1464.0 (1161.0-1767.1 v=0.059996)
+	//1464.0 (1161.0-1767.1 v=0.059995)
 }

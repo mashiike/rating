@@ -6,9 +6,10 @@ import (
 	"github.com/mashiike/rating"
 )
 
-//RatingPeriod constants
-//can multiple float64
-//  PeriodDay * 3.0  => 3 days
+// RatingPeriod constants
+// can multiple float64
+//
+//	PeriodDay * 3.0  => 3 days
 const (
 	PeriodDay   time.Duration = 24 * time.Hour
 	PeriodWeek                = 7 * PeriodDay
@@ -16,7 +17,7 @@ const (
 	PeriodYear                = 365 * PeriodDay
 )
 
-//Clock is a clock used in this package. The default is to use time.Now()
+// Clock is a clock used in this package. The default is to use time.Now()
 type Clock interface {
 	Now() time.Time
 }
@@ -27,7 +28,7 @@ func (c defaultClock) Now() time.Time {
 	return time.Now()
 }
 
-//Config is service configuration
+// Config is service configuration
 type Config struct {
 	//Service Clock
 	Clock
@@ -47,7 +48,7 @@ type Config struct {
 	DefaultApplyStrategy ApplyStrategy
 }
 
-//NewConfig is default configuration
+// NewConfig is default configuration
 func NewConfig() *Config {
 	return &Config{
 		Clock:                  defaultClock{},
@@ -58,31 +59,31 @@ func NewConfig() *Config {
 	}
 }
 
-//InitialVolatility calculates the initial rating fluctuation according to the setting
+// InitialVolatility calculates the initial rating fluctuation according to the setting
 func (c *Config) InitialVolatility() float64 {
 	count := c.PeriodToResetDeviation.Seconds() / c.RatingPeriod.Seconds()
 	return rating.NewVolatility(50.0, count)
 }
 
-//WithClock is set clock to config
+// WithClock is set clock to config
 func (c *Config) WithClock(clock Clock) *Config {
 	c.Clock = clock
 	return c
 }
 
-//WithRatingPeriod is set RatingPeriod to config
+// WithRatingPeriod is set RatingPeriod to config
 func (c *Config) WithRatingPeriod(period time.Duration) *Config {
 	c.RatingPeriod = period
 	return c
 }
 
-//WithTau is set Tau to config
+// WithTau is set Tau to config
 func (c *Config) WithTau(tau float64) *Config {
 	c.Tau = tau
 	return c
 }
 
-//WithApplyStrategy is set DefaultApplyStrategy to config
+// WithApplyStrategy is set DefaultApplyStrategy to config
 func (c *Config) WithApplyStrategy(strategy ApplyStrategy) *Config {
 	if strategy != nil {
 		c.DefaultApplyStrategy = strategy

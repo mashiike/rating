@@ -3,7 +3,6 @@ package rating
 import (
 	"errors"
 	"strconv"
-	"unicode"
 )
 
 const (
@@ -16,17 +15,18 @@ const (
 	stdVolatility
 )
 
-//Rating Format examples
-//I was impressed by the Format and Parse of time.Time, and added Rating.Parse and Rating.Format to Rating.
-//The notation of Rating has various forms.
-//Rating.Format and Rating.Parse can handle the notation in a format like Const below.
-//elements is
-//  Strength         1500.0
-//  Deviation        350.0
-//  Volatility       0.06
-//  LowerStrength    800.0
-//  UpperStrength    2200.0
-//  95%PlusMinusDiff 700.0
+// Rating Format examples
+// I was impressed by the Format and Parse of time.Time, and added Rating.Parse and Rating.Format to Rating.
+// The notation of Rating has various forms.
+// Rating.Format and Rating.Parse can handle the notation in a format like Const below.
+// elements is
+//
+//	Strength         1500.0
+//	Deviation        350.0
+//	Volatility       0.06
+//	LowerStrength    800.0
+//	UpperStrength    2200.0
+//	95%PlusMinusDiff 700.0
 const (
 	StrengthOnlyFormat = "1500.0"
 	WithRangeFormat    = "1500.0 (800.0-2200.0)"
@@ -64,13 +64,13 @@ func (e *ParseError) Error() string {
 		quote(e.Value) + e.Message
 }
 
-//Parse parses a formatted string and returns the rating value it represents.
-//if not include volatility in layout, volatility set 0.06
+// Parse parses a formatted string and returns the rating value it represents.
+// if not include volatility in layout, volatility set 0.06
 func Parse(layout, value string) (Rating, error) {
 	return parse(layout, value, 0.06)
 }
 
-//ParseWithVolatility is parse a formatted string with default volatility.
+// ParseWithVolatility is parse a formatted string with default volatility.
 func ParseWithVolatility(layout, value string, volatility float64) (Rating, error) {
 	return parse(layout, value, volatility)
 }
@@ -78,11 +78,12 @@ func ParseWithVolatility(layout, value string, volatility float64) (Rating, erro
 func parse(layout, value string, defaultVolatility float64) (Rating, error) {
 	alayout, avalue := layout, value
 	var (
-		strength   = float64(centerValue)
-		deviation  float64
-		volatility = defaultVolatility
-		lower      float64
-		upper      float64
+		strength                         = float64(centerValue)
+		deviation                        float64
+		volatility                       = defaultVolatility
+		hasDeviation, hasLower, hasUpper bool
+		lower                            float64
+		upper                            float64
 	)
 
 	for {
@@ -109,23 +110,32 @@ func parse(layout, value string, defaultVolatility float64) (Rating, error) {
 			strength = fval
 		case stdLower:
 			lower = fval
+			hasLower = true
 		case stdUpper:
 			upper = fval
+			hasUpper = true
 		case stdDeviation:
 			deviation = fval
+			hasDeviation = true
 		case stdError:
 			deviation = fval / 2.0
+			hasDeviation = true
 		case stdVolatility:
 			volatility = fval
 		}
 	}
-	if deviation == 0.0 {
-		deviation = (upper - lower) / 4.0
-		if deviation == 0.0 {
+	if !hasDeviation {
+		if hasLower && hasUpper {
+			deviation = (upper - lower) / 4
+		} else {
 			deviation = InitialDeviation
 		}
 	}
-	return New(strength, deviation, volatility), nil
+	r := New(strength, deviation, volatility)
+	if err := r.Validate(); err != nil {
+		return Rating{}, &ParseError{alayout, avalue, "", "", ": " + err.Error()}
+	}
+	return r, nil
 }
 
 type formatElem struct {
@@ -197,12 +207,15 @@ func skip(value, prefix string) (string, error) {
 func extractFloat(value string) (float64, string, error) {
 	isPointed := false
 	i := 0
+	if len(value) > 0 && (value[0] == '-' || value[0] == '+') {
+		i++
+	}
 	for ; i < len(value); i++ {
 		if isPointed == false && value[i] == '.' {
 			isPointed = true
 			continue
 		}
-		if !unicode.IsDigit(rune(value[i])) {
+		if value[i] < '0' || value[i] > '9' {
 			break
 		}
 	}
@@ -259,8 +272,8 @@ func (r Rating) Format(layout string) string {
 	return string(b)
 }
 
-//String is for dump. fmt.Stringer interface implements
-//format is DetailFormat as 1500.0 (800.0-2200.0 v=0.06)
+// String is for dump. fmt.Stringer interface implements
+// format is DetailFormat as 1500.0 (800.0-2200.0 v=0.06)
 func (r Rating) String() string {
 	return r.Format(DetailFormat)
 }

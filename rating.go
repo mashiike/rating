@@ -1,24 +1,22 @@
-// Package rating implements the simple glicko-2 Rating.
-// Glicko-2 Rating: see as following. (within this package, denoted as ref[1] below)
-//
-//   Professor Mark E. Glickman. "Example of the Glicko-2 system" http://www.glicko.net/glicko/glicko2.pdf
-//
-// Note : The variable names in this package match the mathematical Greek letter variables of the dissertation.
-// Note2: This English is written by the power of Google Translate.
+// Package rating implements Glicko-2 rating periods for individual competitors.
+// See https://www.glicko.net/glicko/glicko2.pdf for the algorithm.
 package rating
 
 import (
 	"encoding/binary"
+	"errors"
 	"math"
 	"sync"
-
-	"github.com/pkg/errors"
 )
 
-//Public Constant for rating value
+// Public Constant for rating value
 const (
 	InitialStrength  = 1500.0
 	InitialDeviation = 350.0
+	// InitialVolatility is the conventional starting volatility.
+	InitialVolatility = 0.06
+	// DefaultTau is a typical system volatility constraint.
+	DefaultTau = 0.5
 )
 
 const (
@@ -32,7 +30,7 @@ const (
 	zscore95 = 1.96
 
 	//iterative algorithm truncates with this number
-	iterationLimit = 100000
+	iterationLimit = 1000
 	//end condition of iterative algorithm
 	epsiron = 0.000001
 
@@ -44,32 +42,17 @@ const (
 	ScoreDraw = float64(0.5)
 )
 
-//Rating is a structure to evaluate the strength of a player / team.
+// Rating is an immutable Glicko-2 rating value. Construct it with New or Default.
+// The zero value is not a playable rating; its volatility is zero.
 type Rating struct {
-
-	// mu is a number representing strength.
-	// phi is a numerical value that represents the deviation of strength. as rating deviation:RD.
-	// In the glicko-2 system, x ~ N (mu, phi ^ 2) and x are evaluated with a model that considers the strength to be actually exhibited in a match
-	// Note: N (0,1) is a standard normal distribution
-	mu  float64
-	phi float64
-
-	// sigma is a numerical value that represents the volatility of strength.
-	// If there is no war during one rating period, RD will rise by the next equation in the next period.
-	//
-	//   phi_next = sqrt(phi^2 + sigma^2)
-	//
-	// start phi is 2.014, default phi is 0.2878
-	// If you want to return to start phi if you have not played for 100 rating periods.
-	//
-	//  sigma = sqrt((2.014^2 - 0.2878^2)/100) = 0.1997 ~= 0.2
-	//
-	// in ref[1], this value is 0.06
-	sigma float64
+	mu    float64 // strength on the Glicko-2 scale
+	phi   float64 // rating deviation on the Glicko-2 scale
+	sigma float64 // volatility
 }
 
-//NewVolatility is a helper for determining Volatility.
-//Calculate the appropriate value by entering the number of rating periods required to get back to the start deviation and the initial deviation
+// NewVolatility estimates the volatility needed to grow an RD of start up to
+// InitialDeviation over count inactive periods. For compatibility, count <= 0
+// uses one period starting from zero RD. Use start between 0 and InitialDeviation.
 func NewVolatility(start, count float64) float64 {
 	if count <= 0 {
 		//Note: If count is 0 or less
@@ -87,7 +70,8 @@ func NewVolatility(start, count float64) float64 {
 	)
 }
 
-//New is a constractor for Rating
+// New constructs a rating from its conventional strength, RD and volatility.
+// Use Validate to detect invalid values.
 func New(strength, deviation, volatility float64) Rating {
 	return Rating{
 		mu:    (strength - centerValue) / convartRate,
@@ -96,7 +80,9 @@ func New(strength, deviation, volatility float64) Rating {
 	}
 }
 
-//Average returns the average strength of multiple Ratings
+// Average aggregates independent ratings using the mean strength, combined RD
+// of the mean, and mean volatility. It is a team heuristic, not standard Glicko-2.
+// An empty slice returns an invalid rating.
 func Average(ratings []Rating) Rating {
 	totalMu := 0.0
 	totalSqPhi := 0.0
@@ -115,34 +101,50 @@ func Average(ratings []Rating) Rating {
 	}
 }
 
-// Default is return default rating for starting Player/Team.
+// Default returns a rating at the conventional initial strength and RD.
 func Default(volatility float64) Rating {
 	return New(InitialStrength, InitialDeviation, volatility)
 }
 
-// Strength is return value of strength, as rating general value.
+// Values returns strength, deviation and volatility without display truncation.
+func (r Rating) Values() (strength, deviation, volatility float64) {
+	return r.mu*convartRate + centerValue, r.phi * convartRate, r.sigma
+}
+
+// Validate checks whether r can be used as a player's rating.
+func (r Rating) Validate() error {
+	strength, rd, _ := r.Values()
+	if !finite(strength) || !finite(rd) || r.phi < 0 || !finite(r.sigma) || r.sigma <= 0 {
+		return errors.New("rating: strength and deviation must be finite, deviation nonnegative, and volatility finite and positive")
+	}
+	return nil
+}
+
+func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
+
+// Strength returns the strength truncated to two decimal places.
 func (r Rating) Strength() float64 {
 	return nthFloor(r.mu*convartRate+centerValue, 2)
 }
 
-// Deviation is return RD(Rating Deviation) as general value.
+// Deviation returns the rating deviation truncated to two decimal places.
 func (r Rating) Deviation() float64 {
 	return nthFloor(r.phi*convartRate, 2)
 }
 
-// Volatility is return Rating volatility.
+// Volatility returns the volatility truncated to six decimal places.
 func (r Rating) Volatility() float64 {
 	return nthFloor(r.sigma, 6)
 }
 
-//Interval is return value of strength 95% confidence interval.
+// Interval returns an approximate 95% interval using the displayed strength and twice the displayed RD.
 func (r Rating) Interval() (float64, float64) {
 	s := r.Strength()
 	rd2 := r.Deviation() * 2
 	return s - rd2, s + rd2
 }
 
-//IsDifferent is a function to check the significance of Rating
+// IsDifferent is a function to check the significance of Rating
 func (r Rating) IsDifferent(o Rating) bool {
 	y := r.mu - o.mu
 	z := y / math.Hypot(r.phi, o.phi)
@@ -152,7 +154,7 @@ func (r Rating) IsDifferent(o Rating) bool {
 	return false
 }
 
-//IsStronger is checker function. this rating r is storonger than rating o.
+// IsStronger is checker function. this rating r is storonger than rating o.
 func (r Rating) IsStronger(o Rating) bool {
 	if r.mu <= o.mu {
 		return false
@@ -160,16 +162,20 @@ func (r Rating) IsStronger(o Rating) bool {
 	return r.IsDifferent(o)
 }
 
-//IsWeeker is checker function. this rating r is weeker than rating o.
-func (r Rating) IsWeeker(o Rating) bool {
+// IsWeeker is checker function. this rating r is weeker than rating o.
+// Deprecated: use IsWeaker.
+func (r Rating) IsWeeker(o Rating) bool { return r.IsWeaker(o) }
+
+// IsWeaker reports whether r is significantly weaker than o.
+func (r Rating) IsWeaker(o Rating) bool {
 	if r.mu >= o.mu {
 		return false
 	}
 	return r.IsDifferent(o)
 }
 
-// WinProb is estimate winning probability,
-// this value 1500 and 1700, both RD is 0 => P(1700 is win) = 0.76
+// WinProb estimates the winning probability using both players’ deviations.
+// This symmetric heuristic differs from the expected score in the Glicko-2 update.
 func (r Rating) WinProb(o Rating) float64 {
 	return nthFloor(fE(r.mu, o.mu, math.Hypot(r.phi, o.phi)), 4)
 }
@@ -237,8 +243,10 @@ func (r *Rating) UnmarshalJSON(data []byte) error {
 	if string(data) == "null" {
 		return nil
 	}
-	var err error
-	*r, err = Parse(`"`+DefaultFormat+`"`, string(data))
+	parsed, err := Parse(`"`+DefaultFormat+`"`, string(data))
+	if err == nil {
+		*r = parsed
+	}
 	return err
 }
 
@@ -252,12 +260,15 @@ func (r Rating) MarshalText() ([]byte, error) {
 // UnmarshalText implements the encoding.TextUnmarshaler interface.
 // The rating is expected to be in Default Format.
 func (r *Rating) UnmarshalText(data []byte) error {
-	var err error
-	*r, err = Parse(DefaultFormat, string(data))
+	parsed, err := Parse(DefaultFormat, string(data))
+	if err == nil {
+		*r = parsed
+	}
 	return err
 }
 
-//Update is utils function for rating update. case non sequentially update, use this function.
+// Update calculates one rating period from opponents’ start-of-period ratings.
+// Empty inputs advance an inactive period. On error it returns the original rating.
 func (r Rating) Update(opponents []Rating, scores []float64, tau float64) (Rating, error) {
 	if len(opponents) != len(scores) {
 		return r, errors.New("opponents and scores length missmatch")
@@ -274,8 +285,9 @@ func (r Rating) Update(opponents []Rating, scores []float64, tau float64) (Ratin
 	return e.Fixed, nil
 }
 
-// Estimated is a collection of Quantity related estimates that are being corrected.
-// If you update the rating sequentially, use this struct to save the learning process during the current rating period.
+// Estimated accumulates results from one rating period. It must not be copied
+// after first use. Its methods synchronize access; callers accessing exported
+// fields directly must hold its mutex if other goroutines may use it.
 type Estimated struct {
 	sync.Mutex
 	// in ref[1], this value is v^-1
@@ -286,7 +298,7 @@ type Estimated struct {
 	Fixed Rating `json:"fixed" db:"fixed"`
 }
 
-//NewEstimated is initial estimated value constractor
+// NewEstimated is initial estimated value constractor
 func NewEstimated(rating Rating) *Estimated {
 	return &Estimated{
 		Accuracy:    0.0,
@@ -299,123 +311,163 @@ func NewEstimated(rating Rating) *Estimated {
 func (e *Estimated) ApplyMatch(opponent Rating, score float64) error {
 	e.Lock()
 	defer e.Unlock()
-	if score < 0.0 || score > 1.0 {
-		return errors.New("score must be 0 to 1 (win = 1, lose = 0, draw = 0.5)")
+	if err := e.Fixed.Validate(); err != nil {
+		return err
 	}
-	tmp := e.Improvement * e.Accuracy
-	valg := fg(opponent.phi)
-	valE := fE(e.Fixed.mu, opponent.mu, opponent.phi)
-	e.Accuracy += valg * valg * valE * (1.0 - valE)
-	tmp += valg * (score - valE)
-	e.Improvement = tmp / e.Accuracy
+	if !finite(score) || score < 0 || score > 1 {
+		return errors.New("rating: score must be finite and between 0 and 1")
+	}
+	if !finite(opponent.mu) || !finite(opponent.phi) || opponent.phi < 0 {
+		return errors.New("rating: invalid opponent strength or deviation")
+	}
+	if !e.validEstimate() {
+		return errors.New("rating: invalid period estimate")
+	}
+	g := fg(opponent.phi)
+	z := g * (e.Fixed.mu - opponent.mu)
+	// Compute both tails independently to avoid cancellation for heavy favorites.
+	p, q := logistic(z), logistic(-z)
+	accuracy := e.Accuracy + g*g*p*q
+	residual := score - p
+	if z > 0 {
+		residual = (score - 1) + q
+	}
+	sum := e.Improvement*e.Accuracy + g*residual
+	if accuracy <= 0 || !finite(accuracy) || !finite(sum/accuracy) {
+		return errors.New("rating: match is outside numerical range")
+	}
+	e.Accuracy, e.Improvement = accuracy, sum/accuracy
 	return nil
 }
 
-// Rating returns the current estimate
+func (e *Estimated) validEstimate() bool {
+	return finite(e.Accuracy) && e.Accuracy >= 0 && finite(e.Improvement) &&
+		finite(e.Accuracy*e.Improvement) && (e.Accuracy != 0 || e.Improvement == 0)
+}
+
+// Rating returns a provisional estimate using the current volatility.
+// The estimate is not a finalized rating period.
 func (e *Estimated) Rating() Rating {
+	e.Lock()
+	defer e.Unlock()
+	if e.Accuracy == 0 {
+		return e.Fixed
+	}
 	return e.computeRating(e.Fixed.sigma)
 }
 
-func (e *Estimated) computeRating(sigmaDash float64) Rating {
-	phiAsta := math.Hypot(e.Fixed.phi, sigmaDash)
-	phiDash := 1.0 / math.Sqrt(1.0/(math.Pow(phiAsta, 2))+e.Accuracy)
-	if phiDash > startPhi {
-		phiDash = startPhi
+func (e *Estimated) computeRating(sigma float64) Rating {
+	phiStar := math.Hypot(e.Fixed.phi, sigma)
+	if e.Accuracy == 0 {
+		return Rating{e.Fixed.mu, phiStar, sigma}
 	}
-	return Rating{
-		mu:    e.Fixed.mu + math.Pow(phiDash, 2)*e.Improvement*e.Accuracy,
-		phi:   phiDash,
-		sigma: sigmaDash,
-	}
+	phi := 1 / math.Hypot(1/phiStar, math.Sqrt(e.Accuracy))
+	return Rating{e.Fixed.mu + phi*phi*(e.Improvement*e.Accuracy), phi, sigma}
 }
 
-// Fix ends the rating period and determines the new rating.
-// system parameter tau. this value for determine next volatility.
-// in ref[1] p.1:
-// "Reasonable choices are between 0.3 and 1.2,
-// though the system should be tested to decide which value results in greatest predictive accuracy. "
+// Fix ends the current rating period and clears its match statistics on success.
+// Tau must be positive and finite; 0.3 to 1.2 is a typical range.
+// An empty period increases deviation without changing strength or volatility.
+// On error the estimate remains unchanged.
 func (e *Estimated) Fix(tau float64) error {
 	e.Lock()
 	defer e.Unlock()
-	if tau <= 0 {
-		return errors.New("tau must be a nonzero positive number")
+	if !finite(tau) || tau <= 0 || !finite(tau*tau) || tau*tau == 0 {
+		return errors.New("rating: tau must be finite and positive")
 	}
-	if e.Accuracy == 0.0 {
-		// if estimated accuracy is zero, can not apply. because maybe no matches.
-		// In this case, rating value and volatility parameters remain the same, but the rating deviation increases
-		e.Fixed.phi = math.Hypot(e.Fixed.phi, e.Fixed.sigma)
-		if e.Fixed.phi > startPhi {
-			e.Fixed.phi = startPhi
+	if err := e.Fixed.Validate(); err != nil {
+		return err
+	}
+	if !e.validEstimate() {
+		return errors.New("rating: invalid period estimate")
+	}
+	sigma := e.Fixed.sigma
+	if e.Accuracy > 0 {
+		var err error
+		sigma, err = solveVolatility(e, tau)
+		if err != nil {
+			return err
 		}
-		return nil
 	}
-	alg := &illinois{
-		tau: tau,
+	next := e.computeRating(sigma)
+	if err := next.Validate(); err != nil {
+		return err
 	}
-	e.Fixed = e.computeRating(alg.Do(e))
+	e.Fixed, e.Accuracy, e.Improvement = next, 0, 0
 	return nil
 }
 
-type illinois struct {
-	tau     float64
-	a       float64
-	v       float64
-	sqDelta float64
-	sqPhi   float64
-}
-
-func (alg *illinois) Do(e *Estimated) float64 {
-	alg.a = math.Log(math.Pow(e.Fixed.sigma, 2))
-	A := alg.a
-	B := 0.0
-
-	alg.sqDelta = math.Pow(e.Improvement, 2)
-	alg.sqPhi = math.Pow(e.Fixed.phi, 2)
-	alg.v = 1.0 / e.Accuracy
-
-	switch {
-	case alg.sqDelta > alg.sqPhi+alg.v:
-		B = math.Log(alg.sqDelta - alg.sqPhi - alg.v)
-	default:
-		valf := 0.0
-		for k := 1; k < iterationLimit+1; k++ {
-			B = (alg.a - float64(k)*alg.tau)
-			valf = alg.fx(B)
-			if valf >= 0.0 {
+// solveVolatility implements step 5 of Glickman's 2022 specification,
+// with a bounded Illinois root search and explicit numerical failure.
+func solveVolatility(e *Estimated, tau float64) (float64, error) {
+	a := 2 * math.Log(e.Fixed.sigma)
+	v := 1 / e.Accuracy
+	delta2 := e.Improvement * e.Improvement
+	base := e.Fixed.phi*e.Fixed.phi + v
+	failed := errors.New("rating: volatility solver did not converge")
+	if !finite(base) || !finite(delta2) {
+		return 0, failed
+	}
+	f := func(x float64) float64 {
+		ex := math.Exp(x)
+		d := base + ex
+		// Algebraically equivalent to exp(x)*(delta²-base-exp(x))/(2*(base+exp(x))²).
+		return 0.5*(ex/d)*(delta2/d-1) - (x-a)/(tau*tau)
+	}
+	A, B := a, a
+	fa := f(A)
+	if !finite(fa) {
+		return 0, failed
+	}
+	if fa == 0 {
+		return e.Fixed.sigma, nil
+	}
+	if delta2 > base {
+		B = math.Log(delta2 - base)
+	} else {
+		for k := 1; k <= iterationLimit; k++ {
+			B = a - float64(k)*tau
+			if f(B) >= 0 {
 				break
 			}
 		}
 	}
-
-	valfA := alg.fx(A)
-	valfB := alg.fx(B)
-
+	fb := f(B)
+	if !finite(fb) || (fa != 0 && fb != 0 && math.Signbit(fa) == math.Signbit(fb)) {
+		return 0, failed
+	}
 	for i := 0; i < iterationLimit; i++ {
+		if fb == 0 {
+			A = B
+			break
+		}
 		if math.Abs(B-A) <= epsiron {
 			break
 		}
-		C := A + ((A-B)*valfA)/(valfB-valfA)
-		valfC := alg.fx(C)
-		switch {
-		case valfB*valfC < 0.0:
-			A = B
-			valfA = valfB
-		default:
-			valfA /= 2.0
+		C := A + (A-B)*(fa/(fb-fa))
+		fc := f(C)
+		if !finite(C) || !finite(fc) {
+			return 0, failed
 		}
-		B = C
-		valfB = valfC
+		if math.Signbit(fb) != math.Signbit(fc) {
+			A, fa = B, fb
+		} else {
+			fa /= 2
+		}
+		B, fb = C, fc
+		if fc == 0 {
+			A = B
+			break
+		}
 	}
-
-	return math.Exp(A / 2.0)
-}
-
-func (alg *illinois) fx(x float64) float64 {
-	sumVal := alg.sqDelta + alg.sqPhi + alg.v
-	diffVal := alg.sqDelta - alg.sqPhi - alg.v
-	firstTerm := (math.Exp(x) * (diffVal - math.Exp(x))) / (2 * sumVal * sumVal)
-	secondTerm := (x - alg.a) / (math.Pow(alg.tau, 2))
-	return firstTerm - secondTerm
+	if math.Abs(B-A) > epsiron {
+		return 0, failed
+	}
+	sigma := math.Exp(A / 2)
+	if !finite(sigma) || sigma <= 0 {
+		return 0, failed
+	}
+	return sigma, nil
 }
 
 // Truncate at n decimal places
@@ -424,12 +476,20 @@ func nthFloor(x float64, ref float64) float64 {
 	return math.Trunc(x*shift) / shift
 }
 
-//fE is internal function E( score | mu, mu_j, phi_j)
+// fE is internal function E( score | mu, mu_j, phi_j)
 func fE(mu, muOppo, phiOppo float64) float64 {
-	return 1.0 / (1.0 + math.Exp(-1.0*fg(phiOppo)*(mu-muOppo)))
+	return logistic(fg(phiOppo) * (mu - muOppo))
 }
 
-//fg is internal function g(phi)
+// fg is internal function g(phi)
 func fg(phi float64) float64 {
-	return 1.0 / math.Sqrt(1.0+3.0*(phi*phi)/(math.Pi*math.Pi))
+	return 1 / math.Hypot(1, math.Sqrt(3)/math.Pi*phi)
+}
+
+func logistic(z float64) float64 {
+	if z >= 0 {
+		return 1 / (1 + math.Exp(-z))
+	}
+	t := math.Exp(z)
+	return t / (1 + t)
 }
